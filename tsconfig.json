@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist", //js codes in seprated folders
+    "strict": true,//checking all types
+    "skipLibCheck": true, //skip unnesseccary files
+    "module": "nodenext",
+    "target": "esnext",
+  },
+  "includ":[
+    "src" //include this compiler options on folder src only
+  ]
+}
