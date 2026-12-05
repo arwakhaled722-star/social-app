@@ -1,5 +1,5 @@
 //contract for any repo
-import { Model, QueryFilter, Types } from "mongoose";
+import { Model, QueryFilter, Types, UpdateQuery } from "mongoose";
 export abstract class AbstractRepository<T>{
    protected constructor(private readonly model:Model<T>){
 
@@ -7,7 +7,7 @@ export abstract class AbstractRepository<T>{
 async create(data:T){
         return this.model.create(data);
     }
-    async update(filter:QueryFilter<T>,newData:Partial<T>,options?:QueryFilter<T>){
+    async update(filter:QueryFilter<T>,newData:UpdateQuery<T>,options?:QueryFilter<T>){
        return this.model.findOneAndUpdate(filter,newData,options);
     }
     async delete(filter:QueryFilter<T>){

@@ -10,11 +10,12 @@ export interface RegisterDto{
 export interface LoginDto{
     email:string;
     password:string;
+    fcmToken?:String;
 }
 export interface SendOtpDto{
     email:string;
 }
-export interface VerfifyAccountDto{
+export interface VerifyAccountDto{
     email:string;
     code:string;
 }

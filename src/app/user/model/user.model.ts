@@ -2,6 +2,7 @@ import {model,Schema} from 'mongoose';
 import {Gender,Provider}from"../../auth/enum/enum";
 import { IUser } from '../interface/user.interface';
 import { HydratedDocument } from 'mongoose';
+
 // shape or contract User
 export type UserDocument=HydratedDocument<IUser>;                                                   
 const schema=new Schema<IUser>({ //<> 3shan ymshy 3la structure da
@@ -41,9 +42,7 @@ const schema=new Schema<IUser>({ //<> 3shan ymshy 3la structure da
     type: Boolean,
     default: false
     },
-    isTwoStepEnabled: {
-    type: Boolean,
-    default: false
-},
+    profilePicturePath:String,
+    FCMTokens:[String]
 });
 export const User=model('User',schema);

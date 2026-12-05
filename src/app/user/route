@@ -1,0 +1,11 @@
+import {Router} from "express";
+import {multerUploadSingle} from "../../lib/media/multer";
+import container from "../../lib/di/container";
+import{TOKENS} from "../../lib/di/tokens";
+import { UserController } from "./controller/user.controller";
+
+export const userRouter = Router();
+const userController= container.resolve<UserController>(TOKENS.UserController);
+userRouter.post('/upload-profile-pic', multerUploadSingle('pp'), userController.uploadProfilePicture)
+userRouter.post('/get-presigned-url', userController.generatePresignedUrl);
+userRouter.delete('/delete-profile-pic', userController.deleteProfilePic);

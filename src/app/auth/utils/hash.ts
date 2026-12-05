@@ -3,7 +3,7 @@ import jwt, { JwtPayload } from 'jsonwebtoken';
 import { env } from '../../../lib/config/env';
 import { toMs } from '../../../pkg/utils/time/time';
 import { IUser } from '../../user/interface/user.interface';
-import { TUserPayload } from '../../../lib/types/userPayload.type';
+import { IUserPayload } from '../../../lib/types/userPayload.type';
 import { Response } from 'express';
 
 export async function hashPassword(password: string): Promise<string> {
@@ -18,7 +18,7 @@ export async function comparePassword(
 }
 
 export async function generateAccessToken(
-    payload: TUserPayload){
+    payload: IUserPayload){
     return jwt.sign(
         payload,
         env.jwt.accessSecret,

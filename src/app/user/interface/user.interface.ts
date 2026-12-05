@@ -2,10 +2,11 @@ import { Gender,Provider } from "../../auth/enum/enum";
 export interface IUser {
     userName: string;
     email: string;
-    password: string;
-    provider: Provider;
-    gender: Gender;
+    password?: string;
+    provider?: Provider;
+    gender?: Gender;
     isVerified?:boolean;
     isDeleted?:boolean;
-    isTwoStepEnabled:boolean;
+    profilePicturePath?:string;
+    FCMTokens?:String[];
 }

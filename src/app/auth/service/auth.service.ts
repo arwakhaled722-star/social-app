@@ -1,340 +1,176 @@
-import { generateOTPCode } from "../../../lib/utils/otp";
+import {userAlreadyExists, userAlreadyVerified, userNotExist, userNotVerified} from "../../user/errors";
+import {UserRepository} from "../../user/repository/user.repository";
+import {LoginDto, RegisterDto, SendOtpDto, VerifyAccountDto} from "../dto";
+import {generateOTPCode} from "../../../lib/utils/otp";
+import {comparePassword, generateAccessToken, generateRefreshToken, hashPassword} from "../utils/hash";
+import {cacheProvider} from "../../../lib/cache/init";
+import {toSeconds} from "../../../pkg/utils/time/time";
+import {INotificationProvider} from "../../../pkg/notification/notification.interface";
+import {nodemailerProvider} from "../../../lib/notification/init";
+import {invalidCode, invalidPassword, otpExpired} from "../errors";
+import {AppError} from "../../../lib/error/error";
+import {verifyGoogleToken} from "../../../lib/utils/google-auth";
+import {Provider} from "../enum/enum";
+import jwt from "jsonwebtoken";
+import {env} from "../../../lib/config/env";
+import {IUserPayload} from "../../../lib/types/userPayload.type";
+import { inject, injectable } from "tsyringe";
+import { TOKENS } from "../../../lib/di/tokens";
+import { FirebaseProvider } from "../../../pkg/notification/firebase";
 
-import {
-    userAlreadyExists,
-    userNotExist,
-    userAlreadyVerified
-} from "../../user/errors";
-
-import {
-    RegisterDto,
-    VerfifyAccountDto,
-    SendOtpDto
-} from "../dto";
-
-import userRepository from "../../user/repository/user.repository";
-
-import { Provider, Gender } from "../enum/enum";
-
-import { hashPassword } from "../utils/hash";
-
-import { cacheProvider } from "../../../lib/cache/init";
-
-import { toSeconds } from "../../../pkg/utils/time/time";
-
-import { mailjetProvider } from "../../../lib/email/init";
-
-import { MailProvider } from "../../../pkg/email/mail.interface";
-
-import { invalidCode, otpExpired } from "../errors";
-
-
+// dto/index.ts >> ./dto
+@injectable()
 export class AuthService {
+    private twoStepVerificationKey = '2-step-verification:'
+    private sendOtpKey = 'otp:';  
 
-    private readonly sendOtpKey = "otp:";
-    private readonly twoStepVerificationKey = "2-step-verification:";
-
-    private readonly userRepository = userRepository;
-
-    private readonly mailProvider: MailProvider;
-
-    constructor() {
-        this.mailProvider = mailjetProvider;
+    constructor(@inject (TOKENS.UserRepository)private readonly userRepository: UserRepository = userRepository,
+                @inject (TOKENS.NodemailerProvider)private readonly mailProvider:INotificationProvider,
+                @inject(TOKENS.FirebaseProvider) private readonly firebaseProvider:FirebaseProvider
+){
+        
     }
 
 
-    // 1. REGISTER
     register = async (registerDto: RegisterDto) => {
-
-        // Check user existence
-        const userExist = await this.userRepository.findByEmail(
-            registerDto.email
-        );
-
+        // const x = 10;
+        // x = 12;//  throw Error('Assignment to constant variable');
+        // 1. check user existence
+        const userExist = await this.userRepository.findByEmail(registerDto.email);
+        // 2. if yes, throw an error.
         if (userExist) throw userAlreadyExists;
-
-        // Hash password
-        const hashedPassword = await hashPassword(registerDto.password);
-
-        // Create user
-       const createdUser = await this.userRepository.create({
-           userName: registerDto.userName,
-           email: registerDto.email,
-           password: hashedPassword,
-           provider: Provider.LOCAL,
-           gender: registerDto.gender ?? Gender.MALE,
-           isTwoStepEnabled: false
-});
-
-        // Generate OTP
+        // 3. prepare data [hash-password]
+        registerDto.password = await hashPassword(registerDto.password);
+        // 4. save user into DB -> isVerified: false
+        const createdUser = await this.userRepository.create(registerDto);// role: doctor
+        // 5.generate and save otp into DB
         const code = generateOTPCode();
 
-        // Save OTP for 3 minutes
-        await cacheProvider.set(
-            `${this.sendOtpKey}${createdUser._id.toString()}`,
-            code,
-            toSeconds(3, "minutes")
-        );
-
-        // Send verification email
-        await this.mailProvider.send(
-            registerDto.email,
-            "Verify your account",
-            `<h1>Your verification code is: ${code}</h1>`
-        );
-
-        // Return safe user
-        const { password, ...safeUser } = createdUser.toObject();
-
-        return safeUser;
-    };
-
-
-    // 2. VERIFY ACCOUNT
-    verifyAccount = async (
-        verifyAccountDto: VerfifyAccountDto
-    ) => {
-
-        // Find user
-        const user = await this.userRepository.findByEmail(
-            verifyAccountDto.email
-        );
-
+        // logger.info(code);
+        // await otpRepository.createOTP({
+        //   code: code,
+        //   email: userData.email,
+        //   expiresAt: new Date(Date.now() + toMs(5, 'minutes')),
+        // });
+        await cacheProvider.set(`${this.sendOtpKey}${createdUser._id.toString()}`, code, toSeconds(3, 'minutes'));
+        // 6. send email verification OTP
+        await this.mailProvider.send(registerDto.email, 'verification code', `<h1>Your verification code is ${code} </h1>`);
+        return createdUser;
+    }
+    verifyAccount = async (verifyAccountDto: VerifyAccountDto) => {
+        // 1. check user existence
+        const user = await this.userRepository.findByEmail(verifyAccountDto.email);// {} | null
+        // 1.1 if you don't exist >> error "User not exist."
         if (!user) throw userNotExist;
-
-        // Check verification status
-        if (user.isVerified) throw userAlreadyVerified;
-
-        // Get OTP
-        const cacheCode = await cacheProvider.get(
-            `${this.sendOtpKey}${user._id.toString()}`
-        );
-
+        // 1.2 if isVerified = true >> error "You already verified"
+        if (user.isVerified === true) throw userAlreadyVerified;
+        // 2. check otp validation
+        // const otp = await otpRepository.getOtpByEmail(email);// {code,email} | null
+        const cacheCode = await cacheProvider.get(`${this.sendOtpKey}${user._id.toString()}`);
+        // 2.1 not exist into DB >> error >> "otp expired" >> resend otp
         if (!cacheCode) throw otpExpired;
+        // 2.2 otp stored into DB >> code not equal code stored >> error >> 'Invalid otp'
+        if (cacheCode !== verifyAccountDto.code) throw invalidCode;
+        // 3. Switch your isVerified to true [update user]
+        const updatedUser = await this.userRepository.update({email: verifyAccountDto.email}, {isVerified: true});
+        // 4. delete otp from DB
+        // await otpRepository.deleteOTPsByEmail(email);
+        await cacheProvider.del(`${this.sendOtpKey}${user._id.toString()}`);
 
-        // Compare OTP
-        if (cacheCode !== verifyAccountDto.code) {
-            throw invalidCode;
-        }
+        return updatedUser;
+    }
 
-        // Update user
-        await this.userRepository.update(
-            { email: verifyAccountDto.email },
-            { isVerified: true }
-        );
+    login = async (loginDto: LoginDto) => {
+        // check into cache
+        const cachedAttempt = await cacheProvider.get(`${loginDto.email}:login`);
+        if (cachedAttempt === '0') throw new AppError('you reach max tries', 429);
+        // 1. check user existence
+        const user = await this.userRepository.findByEmail(loginDto.email);// {} | null
 
-        // Delete OTP
-        await cacheProvider.del(
-            `${this.sendOtpKey}${user._id.toString()}`
-        );
-
-        return {
-            message: "Account verified successfully"
-        };
-    };
-
-
-    // 3. ENABLE TWO-STEP VERIFICATION
-    enableTwoStepVerification = async (
-        sendOtpDto: SendOtpDto
-    ) => {
-
-        // Find user
-        const user = await this.userRepository.findByEmail(
-            sendOtpDto.email
-        );
-
+        // 1.1 not exist
         if (!user) throw userNotExist;
-
-        // Account must be verified
-        if (!user.isVerified) {
-            throw new Error("Please verify your account first");
-        }
-
-        // Check if already enabled
-        if (user.isTwoStepEnabled) {
-            throw new Error("Two-step verification is already enabled");
-        }
-
-        // Generate OTP
-        const code = generateOTPCode();
-
-        // Save OTP for 3 minutes
-        await cacheProvider.set(
-            `${this.twoStepVerificationKey}${user._id.toString()}`,
-            code,
-            toSeconds(3, "minutes")
-        );
-
-        // Send OTP
-        await this.mailProvider.send(
-            sendOtpDto.email,
-            "Enable Two-Step Verification",
-            `<h1>Your verification code is: ${code}</h1>`
-        );
-
-        return {
-            message: "Two-step verification code sent successfully"
-        };
-    };
-
-
-    // 4. VERIFY TWO-STEP CODE
-    verifyTwoStepCode = async (
-        verifyAccountDto: VerfifyAccountDto
-    ) => {
-
-        // Find user
-        const user = await this.userRepository.findByEmail(
-            verifyAccountDto.email
-        );
-
-        if (!user) throw userNotExist;
-
-        // Check if already enabled
-        if (user.isTwoStepEnabled) {
-            throw new Error("Two-step verification is already enabled");
-        }
-
-        // Get OTP
-        const cacheCode = await cacheProvider.get(
-            `${this.twoStepVerificationKey}${user._id.toString()}`
-        );
-
-        if (!cacheCode) throw otpExpired;
-
-        // Compare OTP
-        if (cacheCode !== verifyAccountDto.code) {
-            throw invalidCode;
-        }
-
-        // Activate two-step verification
-        await this.userRepository.update(
-            { email: verifyAccountDto.email },
-            { isTwoStepEnabled: true }
-        );
-
-        // Delete OTP
-        await cacheProvider.del(
-            `${this.twoStepVerificationKey}${user._id.toString()}`
-        );
-
-        return {
-            message: "Two-step verification enabled successfully"
-        };
-    };
-
+        // 1.2 not verified
+        if (user['isVerified'] === false) throw userNotVerified;
+        // 2. compare password
+        if (!user.password) {
+    throw new AppError('Invalid email or password', 401);
 }
+        const match = await comparePassword(loginDto.password, user['password']);
+        if (!match) throw invalidPassword;
+        //save fcm to a user
+        await this.userRepository.update({_id:user._id},{$push:{FCMTokens:loginDto.fcmToken}});
 
-    async verifyLoginOtp(email: string, code: string) {
-        const user = await authRepository.checkUserExistsByEmail(email);
+
+        // 3. generate access Token
+        const accessToken = await generateAccessToken({id: user._id, name: user.userName});
+        const refreshToken = await generateRefreshToken({id: user._id, name: user.userName});
+
+        const ttlRemaining = await cacheProvider.ttl(`${loginDto.email}:login`);
+        const attempts = cachedAttempt ?? 5;
+        const ttl = ttlRemaining === -2 ? toSeconds(3, 'minutes') : ttlRemaining;
+        await cacheProvider.set(`${loginDto.email}:login`, String(+attempts - 1), ttl);
+
+        return {
+            accessToken, refreshToken
+        }
+    }
+    sendOtp = async (sendOtpDto: SendOtpDto) => {
+        // 1. check user existence
+        const user = await this.userRepository.findByEmail(sendOtpDto.email);// {} | null
         if (!user) throw userNotExist;
+        // 2. delete all old OTPs
+        // await otpRepository.deleteOTPsByEmail(email);
+        // 3. generate OTP and save it into DB
+        const code = generateOTPCode();
+        // await otpRepository.createOTP({
+        //   code: code,
+        //   email: email,
+        //   expiresAt: Date.now() + toMs(3, 'minutes')
+        // });
+        await cacheProvider.set(`${this.sendOtpKey}${user._id.toString()}`, code, toSeconds(3, 'minutes'));
+        // 4. send otp email
+        await this.mailProvider.send(sendOtpDto.email, 'new otp', `<p>your new otp is ${code}</p>`);
+    }
+    loginWithCGoogle = async (idToken: string) => {
+        // 1. verify idToken >> eofnasijdbgnuvseijdfbcgvhsiejfdbjebsfduhcgijbsehfijdcbgiseodbc
+        const payload = await verifyGoogleToken(idToken);
+        
+        if (!payload?.email) throw new AppError('no payload provided', 400);
+        // 2. check user exists
 
-        if (user.isBanned) {
-            throw new AppError('Your account has been banned', 403);
+        const user = await this.userRepository.findByEmail(payload.email as string);
+        // 3. if exists >> generate token
+        if (user) {
+            return generateAccessToken({
+                id: user._id,
+                email: user.email,
+            });
         }
-
-        const otp = await otpRepository.getOtpByEmail(email);
-        if (!otp) throw otpExpired;
-
-        // check OTP expiration
-        if (otp.expiresAt < new Date()) {
-            await otpRepository.deleteOTPsByEmail(email);
-            throw otpExpired;
-        }
-
-        // check OTP code
-        if (otp.code !== code) throw invalidCode;
-
-        // delete OTP after successful verification
-        await otpRepository.deleteOTPsByEmail(email);
-
-        // generate login token
-        return generateToken({
-            id: user._id,
-            name: user.name
+        // 4. if not exist create user >> generate Token
+        const createdUser = await this.userRepository.create({
+            // _id: payload.id,
+           userName: payload.name ?? payload.email.split("@")[0],
+            email: payload.email,
+            provider: Provider.GOOGLE,
+            isVerified: true,
+        });// 30%
+        return generateAccessToken({
+            id: createdUser._id,
+            email: createdUser.email,
         });
     }
-async sendOtp(email) {
-    // 1. Check user existence
-    const user = await authRepository.checkUserExistsByEmail(email);
-    if (!user) throw userNotExist;
 
-    // 2. Delete old OTPs
-    await otpRepository.deleteOTPsByEmail(email);
-
-    // 3. Generate new OTP
-    const code = generateOTPCode();
-
-    // 4. Save OTP
-    await otpRepository.createOTP({
-        code: code,
-        email: email,
-        expiresAt: new Date(Date.now() + toMs(3, 'minutes'))
-    });
-
-    // 5. Send OTP
-    await sendEmail(
-        email,
-        'Reset Password',
-        `<h1>Your password reset code is: ${code}</h1>`
-    );
-}
- async resetPassword(email, code, newPassword) {
-
-    // 1. Check user existence
-    const user = await authRepository.checkUserExistsByEmail(email);
-    if (!user) throw userNotExist;
-
-    // 2. Get OTP
-    const otp = await otpRepository.getOtpByEmail(email);
-    if (!otp) throw otpExpired;
-
-    // 3. Check OTP expiration
-    if (otp.expiresAt < new Date()) {
-        await otpRepository.deleteOTPsByEmail(email);
-        throw otpExpired;
+    refreshTokenFn = async (token: string) => {
+        // validate refresh-token
+        const payload = jwt.verify(token, env.jwt.refreshSecret) as IUserPayload;
+        // generate access-token
+        const accessToken = generateAccessToken({sub: payload.sub, userName: payload.userName});
+        // generate refresh token
+        const refreshToken = generateRefreshToken({sub: payload.sub, name: payload.userName});
+       
+        return {
+            accessToken, refreshToken
+        }
     }
 
-    // 4. Check OTP code
-    if (otp.code !== code) throw invalidCode;
-
-    // 5. Hash new password
-    const hashedPassword = await hashPassword(newPassword);
-
-    // 6. Update password
-    await userRepository.updateUserByEmail(email, {
-        password: hashedPassword
-    });
-
-    // 7. Delete OTP
-    await otpRepository.deleteOTPsByEmail(email);
-}
- async loginWithGoogle(idToken){
-    //1.verify idToken
-     const payload=await verifyGoogleToken(idToken);
-    //2.check user existence 
-    const user =await authRepository.checkUserExistsByEmail(payload.email);
-    //3.if exists >>generate token
-    if (user) {
-    if (user.isBanned) {
-        throw new AppError('Your account has been banned', 403);
-    }
-
-    return generateToken({
-        id: user._id,
-        email: user.email,
-    });
-}
-    //4. if not exists>>createuser>>generate token
-    const createdUser=await authRepository.createUser({
-        name:payload.name,
-        email:payload.email,
-        provider:'google',
-        isVerified:true,
-    });
-    return generateToken({
-        id:createdUser._id,
-        email:createdUser.email,
-    });
 }

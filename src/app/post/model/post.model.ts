@@ -5,6 +5,7 @@ export interface IPost{
     commentsCount:number;
     reactionsCount:number;
     allowsComments:boolean;
+    isDeleted: boolean;
 }
 const schema=new Schema<IPost>({
     content:{
@@ -26,6 +27,22 @@ const schema=new Schema<IPost>({
     reactionsCount:{
         type:Number,
         default:0
+    },
+      allowsComments: {
+            type: Boolean,
+            default: true
+        },
+
+        isDeleted: {
+            type: Boolean,
+            default: false
+        }
+    },
+    {
+        timestamps: {
+            createdAt: 'createdat',
+            updatedAt: 'updatedat'
+        }
     }
-});
+);
 export const post =model('post',schema);

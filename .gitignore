@@ -1,2 +1,5 @@
 .env
-node_modules
+/node_modules
+/.idea
+/src/lib/config/*.json
+/src\lib\config\social-app-48-4-17ea8-firebase-adminsdk-fbsvc-b48294d48a.json','utf-8

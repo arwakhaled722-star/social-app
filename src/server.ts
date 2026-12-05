@@ -1,3 +1,4 @@
+import "reflect-metadata";//for dependency injection
 import {createApp} from "./app";
 import http from "node:http";
 import mongoose from "mongoose";
